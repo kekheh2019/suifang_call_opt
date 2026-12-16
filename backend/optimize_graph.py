@@ -570,7 +570,12 @@ async def _ask_one(script: dict, instruction: str, sample: dict) -> tuple[dict, 
             settings,
             script,
             instruction,
-            {"history_text": sample["dialogue_text"], "background": ""},
+            {
+                "history_text": sample["dialogue_text"],
+                "background": "",
+                "patient_name": sample.get("patient_name") or "",
+                "patient_info": sample.get("patient_info") or "",
+            },
         )
     except ModelError as exc:
         return {}, _seconds(started), str(exc)

@@ -110,7 +110,12 @@ async def _ask_one(script: dict, sample: dict) -> tuple[dict, float | None, str]
             settings,
             script,
             script.get("script_prompt") or "",
-            {"history_text": sample["dialogue_text"], "background": ""},
+            {
+                "history_text": sample["dialogue_text"],
+                "background": "",
+                "patient_name": sample.get("patient_name") or "",
+                "patient_info": sample.get("patient_info") or "",
+            },
         )
     except ModelError as exc:
         seconds = _seconds(started)

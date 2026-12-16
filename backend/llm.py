@@ -38,10 +38,58 @@ def fill_system_prompt(system_prompt: str, max_reply_chars: int) -> str:
     return (system_prompt or "").replace("{max_reply_chars}", str(max_reply_chars))
 
 
+_VAR_RE = re.compile(r"\{\{(\w+)\}\}")
+
+
+def script_variable_flags(instruction: str) -> dict:
+    """话术指令里出现了哪些患者变量，用来决定页面要不要显示对应输入框。"""
+    keys = set(_VAR_RE.findall(instruction or ""))
+    return {
+        "has_name": "name" in keys,
+        "has_patient_info": "patient_info" in keys,
+    }
+
+
+def fill_script_variables(instruction: str, variables: dict | None = None) -> str:
+    """把话术里的 {{name}}、{{patient_info}} 等变量换成患者信息；姓名空着时用「您」。"""
+    text = instruction or ""
+    mapping = {str(key): str(value or "").strip() for key, value in (variables or {}).items()}
+    for key, value in mapping.items():
+        replacement = value if value else ("您" if key == "name" else "")
+        text = text.replace("{{" + key + "}}", replacement)
+
+    def leftover(match: re.Match) -> str:
+        key = match.group(1)
+        if key == "name":
+            return "您"
+        return ""
+
+    return _VAR_RE.sub(leftover, text)
+
+
+def build_patient_background(
+    patient_name: str = "",
+    patient_info: str = "",
+    background: str = "",
+) -> str:
+    """拼成一段给模型看的患者信息。"""
+    parts = []
+    name = (patient_name or "").strip()
+    info = (patient_info or "").strip()
+    extra = (background or "").strip()
+    if name:
+        parts.append(f"姓名：{name}")
+    if info:
+        parts.append(info)
+    if extra and extra not in parts:
+        parts.append(extra)
+    return "；".join(parts)
+
+
 def build_user_payload(instruction: str, history_text: str, background: str = "") -> str:
     history = history_text or ""
     if background:
-        history = f"【患者背景】{background}\n{history}".strip()
+        history = f"【患者信息】{background}\n{history}".strip()
     payload = {"话术指令": instruction, "历史对话": history}
     return json.dumps(payload, ensure_ascii=False, indent=2)
 

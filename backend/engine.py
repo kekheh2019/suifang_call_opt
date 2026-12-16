@@ -8,7 +8,17 @@ import logging
 import re
 
 import storage
-from llm import ModelError, as_bool, build_user_payload, chat, fill_system_prompt, parse_json_object, parse_reply
+from llm import (
+    ModelError,
+    as_bool,
+    build_patient_background,
+    build_user_payload,
+    chat,
+    fill_script_variables,
+    fill_system_prompt,
+    parse_json_object,
+    parse_reply,
+)
 
 logger = logging.getLogger("ai_call_opt")
 
@@ -145,7 +155,20 @@ async def judge_batch(settings: dict, items: list[dict]) -> dict[int, dict]:
 
 async def run_reply(settings: dict, script: dict, instruction: str, sample: dict) -> dict:
     system = fill_system_prompt(script.get("system_prompt", ""), int(settings.get("max_reply_chars") or 100))
-    user = build_user_payload(instruction, sample.get("history_text") or "", sample.get("background") or "")
+    variables = dict(sample.get("variables") or {})
+    patient_name = (sample.get("patient_name") or variables.get("name") or "").strip()
+    patient_info = (sample.get("patient_info") or variables.get("patient_info") or "").strip()
+    if patient_name:
+        variables["name"] = patient_name
+    if patient_info:
+        variables["patient_info"] = patient_info
+    filled = fill_script_variables(instruction, variables)
+    background = build_patient_background(
+        patient_name=patient_name,
+        patient_info=patient_info,
+        background=sample.get("background") or "",
+    )
+    user = build_user_payload(filled, sample.get("history_text") or "", background)
     result = await chat(settings, system, user, temperature=0.4)
     reply = parse_reply(result["content"])
     reply["prompt_tokens"] = result.get("prompt_tokens")

@@ -11,7 +11,7 @@ const emit = defineEmits(["close"]);
 const raw = ref("");
 const error = ref("");
 const loading = ref(false);
-const html = computed(() => renderMarkdown(raw.value));
+const html = computed(() => renderMarkdown(raw.value, { base: "/guide" }));
 
 async function load() {
   loading.value = true;

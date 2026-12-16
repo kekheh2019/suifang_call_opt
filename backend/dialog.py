@@ -19,6 +19,21 @@ _LINE_RE = re.compile(
 _AI_WHO = {"AI", "助手", "随访员", "护士", "assistant"}
 _PATIENT_WHO = {"被叫", "患者", "病人", "用户", "家属", "patient", "user"}
 
+# 导入时尽量从原文里认出患者姓名（认不出就空着）。
+_NAME_HEADER_RE = re.compile(
+    r"^(?:患者姓名|病人姓名|姓名)\s*[:：]\s*(?P<name>[\u4e00-\u9fffA-Za-z·]{2,20})\s*$"
+)
+_NAME_IN_SPEECH_RE = [
+    re.compile(r"请问是(?P<name>[\u4e00-\u9fff]{2,4})本人"),
+    re.compile(r"是不是(?P<name>[\u4e00-\u9fff]{2,4})(?:本人|吗|呢)?"),
+    re.compile(r"找一下(?P<name>[\u4e00-\u9fff]{2,4})"),
+    re.compile(r"(?P<name>[\u4e00-\u9fff]{2,4})(?:先生|女士)(?:吗|么|呢)?"),
+]
+_BAD_NAME_WORDS = {
+    "您好", "你好", "方便", "本人", "家属", "患者", "病人", "医院", "医生",
+    "护士", "随访", "回访", "出院", "入院", "今天", "明天", "可以", "不行",
+}
+
 
 def clean_speech(text: str) -> str:
     """去掉停顿标记和首尾空白。"""
@@ -40,6 +55,62 @@ def turns_to_text(turns: list[dict]) -> str:
         who = "AI" if turn.get("role") == "ai" else "患者"
         lines.append(f"{who}：{turn.get('text', '')}")
     return "\n".join(lines)
+
+
+def _clean_person_name(value: str) -> str:
+    name = re.sub(r"\s+", "", str(value or "").strip(" ，,。.!！？?、"))
+    if not name or name in _BAD_NAME_WORDS:
+        return ""
+    if re.fullmatch(r"[\u4e00-\u9fffA-Za-z·]{2,20}", name):
+        return name
+    return ""
+
+
+def extract_patient_name(raw: str, turns: list[dict] | None = None, meta: dict | None = None) -> str:
+    """尽量从导入原文、元数据或对话里认出姓名；认不出返回空字符串。"""
+    meta = meta or {}
+    for key in ("patient_name", "name", "姓名", "患者姓名"):
+        found = _clean_person_name(meta.get(key) or "")
+        if found:
+            return found
+
+    text = (raw or "").replace("\r\n", "\n").replace("\r", "\n")
+    if text.strip().startswith("{") or text.strip().startswith("["):
+        try:
+            data = json.loads(text)
+        except json.JSONDecodeError:
+            data = None
+        if isinstance(data, dict):
+            for key in ("patient_name", "name", "姓名", "患者姓名", "patientName"):
+                found = _clean_person_name(data.get(key) or "")
+                if found:
+                    return found
+            patient = data.get("patient")
+            if isinstance(patient, dict):
+                for key in ("name", "姓名", "patient_name"):
+                    found = _clean_person_name(patient.get(key) or "")
+                    if found:
+                        return found
+
+    for line in text.split("\n"):
+        match = _NAME_HEADER_RE.match(line.strip())
+        if match:
+            found = _clean_person_name(match.group("name"))
+            if found:
+                return found
+
+    for turn in turns or []:
+        if turn.get("role") != "ai":
+            continue
+        speech = turn.get("text") or ""
+        for pattern in _NAME_IN_SPEECH_RE:
+            match = pattern.search(speech)
+            if not match:
+                continue
+            found = _clean_person_name(match.group("name"))
+            if found:
+                return found
+    return ""
 
 
 def _append(turns: list[dict], role: str, text: str) -> None:
@@ -98,11 +169,16 @@ def parse_transcript(raw: str) -> dict:
                 turns = _parse_messages(messages)
                 if turns:
                     meta["call_id"] = str(data.get("call_id") or data.get("Call-ID") or "")
-                    return {"meta": meta, "turns": turns}
+                    for key in ("patient_name", "name", "姓名", "患者姓名", "patientName"):
+                        if data.get(key):
+                            meta[key] = data.get(key)
+                    patient_name = extract_patient_name(text, turns, meta)
+                    return {"meta": meta, "turns": turns, "patient_name": patient_name}
         if isinstance(data, list):
             turns = _parse_messages(data)
             if turns:
-                return {"meta": meta, "turns": turns}
+                patient_name = extract_patient_name(text, turns, meta)
+                return {"meta": meta, "turns": turns, "patient_name": patient_name}
 
     turns: list[dict] = []
     for line in text.split("\n"):
@@ -136,4 +212,5 @@ def parse_transcript(raw: str) -> dict:
 
     if not turns:
         raise ValueError("没有认出对话。请使用 AI：/患者：，或 chat_samples 那种 [时间] AI(号码): 的格式。")
-    return {"meta": meta, "turns": turns}
+    patient_name = extract_patient_name(text, turns, meta)
+    return {"meta": meta, "turns": turns, "patient_name": patient_name}

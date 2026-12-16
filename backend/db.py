@@ -66,6 +66,10 @@ def init_db() -> None:
         columns = {row[1] for row in conn.execute("PRAGMA table_info(marked_item)")}
         if "status" not in columns:
             conn.execute("ALTER TABLE marked_item ADD COLUMN status TEXT NOT NULL DEFAULT '未测试'")
+        if "patient_name" not in columns:
+            conn.execute("ALTER TABLE marked_item ADD COLUMN patient_name TEXT NOT NULL DEFAULT ''")
+        if "patient_info" not in columns:
+            conn.execute("ALTER TABLE marked_item ADD COLUMN patient_info TEXT NOT NULL DEFAULT ''")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS marked_label (
@@ -172,6 +176,10 @@ def init_db() -> None:
         sample_columns = {row[1] for row in conn.execute("PRAGMA table_info(test_task_sample)")}
         if "current_text" not in sample_columns:
             conn.execute("ALTER TABLE test_task_sample ADD COLUMN current_text TEXT NOT NULL DEFAULT ''")
+        if "patient_name" not in sample_columns:
+            conn.execute("ALTER TABLE test_task_sample ADD COLUMN patient_name TEXT NOT NULL DEFAULT ''")
+        if "patient_info" not in sample_columns:
+            conn.execute("ALTER TABLE test_task_sample ADD COLUMN patient_info TEXT NOT NULL DEFAULT ''")
             conn.execute(
                 """
                 UPDATE test_task_sample
@@ -264,6 +272,11 @@ def init_db() -> None:
             )
             """
         )
+        opt_sample_columns = {row[1] for row in conn.execute("PRAGMA table_info(optimize_task_sample)")}
+        if "patient_name" not in opt_sample_columns:
+            conn.execute("ALTER TABLE optimize_task_sample ADD COLUMN patient_name TEXT NOT NULL DEFAULT ''")
+        if "patient_info" not in opt_sample_columns:
+            conn.execute("ALTER TABLE optimize_task_sample ADD COLUMN patient_info TEXT NOT NULL DEFAULT ''")
         conn.execute(
             """
             CREATE TABLE IF NOT EXISTS optimize_round (
@@ -499,6 +512,7 @@ def list_marked_items(script_name: str, folder_name: str, status: str) -> dict:
         sample_rows = conn.execute(
             """
             SELECT item.name AS item_name, item.turns_json, item.updated_at,
+                   item.patient_name, item.patient_info,
                    label.id AS label_id, label.turn_index, label.expected_text,
                    label.current_text, label.note, label.dialogue_text, label.status AS label_status
             FROM marked_item AS item
@@ -537,6 +551,8 @@ def list_marked_items(script_name: str, folder_name: str, status: str) -> dict:
                 "current_text": current,
                 "expected_text": row["expected_text"],
                 "note": row["note"] or "",
+                "patient_name": row["patient_name"] or "",
+                "patient_info": row["patient_info"] or "",
                 "updated_at": row["updated_at"],
             })
             items_seen[item_name] = {
@@ -553,17 +569,38 @@ def list_marked_items(script_name: str, folder_name: str, status: str) -> dict:
     }
 
 
-def create_marked_item(script_name: str, folder_name: str, name: str, turns: list[dict], marks: list[dict], now: str) -> dict:
+def create_marked_item(
+    script_name: str,
+    folder_name: str,
+    name: str,
+    turns: list[dict],
+    marks: list[dict],
+    now: str,
+    patient_name: str = "",
+    patient_info: str = "",
+) -> dict:
     init_db()
     try:
         with connect() as conn:
             folder = _folder_row(conn, script_name, folder_name)
             cursor = conn.execute(
                 """
-                INSERT INTO marked_item (folder_id, name, turns_json, status, created_at, updated_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO marked_item (
+                    folder_id, name, turns_json, status, created_at, updated_at,
+                    patient_name, patient_info
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                 """,
-                (folder["id"], name, json.dumps(turns, ensure_ascii=False), "未测试", now, now),
+                (
+                    folder["id"],
+                    name,
+                    json.dumps(turns, ensure_ascii=False),
+                    "未测试",
+                    now,
+                    now,
+                    (patient_name or "").strip(),
+                    (patient_info or "").strip(),
+                ),
             )
             item_id = cursor.lastrowid
             conn.executemany(
@@ -593,6 +630,8 @@ def create_marked_item(script_name: str, folder_name: str, name: str, turns: lis
         "name": name,
         "status": "未测试",
         "mark_count": len(marks),
+        "patient_name": (patient_name or "").strip(),
+        "patient_info": (patient_info or "").strip(),
         "created_at": now,
         "updated_at": now,
     }
@@ -607,8 +646,10 @@ def update_marked_sample(
     expected_text: str,
     note: str,
     now: str,
+    patient_name: str | None = None,
+    patient_info: str | None = None,
 ) -> dict:
-    """改一条样例的现有回复、正确回复和备注。正确回复不能空。"""
+    """改一条样例的现有回复、正确回复、备注，以及同序号的患者信息。正确回复不能空。"""
     expected = (expected_text or "").strip()
     if not expected:
         raise ValueError("正确回复不能为空")
@@ -616,7 +657,7 @@ def update_marked_sample(
     with connect() as conn:
         folder = _folder_row(conn, script_name, folder_name)
         item = conn.execute(
-            "SELECT id FROM marked_item WHERE folder_id = ? AND name = ?",
+            "SELECT id, patient_name, patient_info FROM marked_item WHERE folder_id = ? AND name = ?",
             (folder["id"], item_name),
         ).fetchone()
         if item is None:
@@ -631,12 +672,27 @@ def update_marked_sample(
         ).rowcount
         if not updated:
             raise ValueError("没有找到这条样例")
-        conn.execute("UPDATE marked_item SET updated_at = ? WHERE id = ?", (now, item["id"]))
+        next_name = item["patient_name"] or ""
+        next_info = item["patient_info"] or ""
+        if patient_name is not None:
+            next_name = str(patient_name or "").strip()
+        if patient_info is not None:
+            next_info = str(patient_info or "").strip()
+        conn.execute(
+            """
+            UPDATE marked_item
+            SET updated_at = ?, patient_name = ?, patient_info = ?
+            WHERE id = ?
+            """,
+            (now, next_name, next_info, item["id"]),
+        )
     return {
         "id": label_id,
         "current_text": (current_text or "").strip(),
         "expected_text": expected,
         "note": (note or "").strip(),
+        "patient_name": next_name,
+        "patient_info": next_info,
         "updated_at": now,
     }
 
@@ -742,7 +798,8 @@ def list_script_samples(script_name: str) -> list[dict]:
         rows = conn.execute(
             """
             SELECT folder.name AS folder_name, item.id AS item_id, item.name AS item_name,
-                   item.turns_json, label.id AS label_id, label.turn_index, label.expected_text,
+                   item.turns_json, item.patient_name, item.patient_info,
+                   label.id AS label_id, label.turn_index, label.expected_text,
                    label.current_text, label.note, label.dialogue_text, label.status AS label_status
             FROM marked_folder AS folder
             JOIN marked_item AS item ON item.folder_id = folder.id
@@ -776,6 +833,8 @@ def list_script_samples(script_name: str) -> list[dict]:
                 "current_text": current,
                 "expected_text": row["expected_text"],
                 "note": row["note"] or "",
+                "patient_name": row["patient_name"] or "",
+                "patient_info": row["patient_info"] or "",
             })
     return samples
 
@@ -843,7 +902,8 @@ def create_test_task(
         found = conn.execute(
             f"""
             SELECT label.id AS label_id, folder.name AS folder_name, item.id AS item_id,
-                   item.name AS item_name, item.turns_json, label.status AS label_status,
+                   item.name AS item_name, item.turns_json, item.patient_name, item.patient_info,
+                   label.status AS label_status,
                    label.turn_index, label.expected_text, label.current_text,
                    label.note, label.dialogue_text
             FROM marked_label AS label
@@ -906,8 +966,9 @@ def create_test_task(
                 INSERT INTO test_task_sample (
                     task_id, label_id, folder_name, item_name, sample_name, dialogue_text,
                     expected_text, note, current_text, origin_status,
-                    status, reply_text, seconds, reason, sort_order
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '等待', '', NULL, '', ?)
+                    status, reply_text, seconds, reason, sort_order,
+                    patient_name, patient_info
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '等待', '', NULL, '', ?, ?, ?)
                 """,
                 (
                     task_id,
@@ -921,6 +982,8 @@ def create_test_task(
                     current,
                     origin,
                     index,
+                    row["patient_name"] or "",
+                    row["patient_info"] or "",
                 ),
             )
     return get_test_task(script_name, task_id)
@@ -984,6 +1047,8 @@ def get_test_task(script_name: str, task_id: int) -> dict:
             "expected_text": row["expected_text"],
             "note": row["note"] or "",
             "current_text": row["current_text"] if "current_text" in row.keys() else "",
+            "patient_name": row["patient_name"] if "patient_name" in row.keys() else "",
+            "patient_info": row["patient_info"] if "patient_info" in row.keys() else "",
             "origin_status": (
                 row["origin_status"]
                 if "origin_status" in row.keys() and row["origin_status"] in MARK_STATUSES
@@ -1008,7 +1073,8 @@ def task_samples_waiting(task_id: int) -> list[dict]:
             return []
         rows = conn.execute(
             """
-            SELECT id, label_id, dialogue_text, expected_text, note, sample_name, status
+            SELECT id, label_id, dialogue_text, expected_text, note, sample_name, status,
+                   patient_name, patient_info
             FROM test_task_sample
             WHERE task_id = ? AND status = '等待'
             ORDER BY sort_order, id
@@ -1176,7 +1242,8 @@ def create_optimize_task(
         found = conn.execute(
             f"""
             SELECT label.id AS label_id, folder.name AS folder_name, item.id AS item_id,
-                   item.name AS item_name, item.turns_json, label.status AS label_status,
+                   item.name AS item_name, item.turns_json, item.patient_name, item.patient_info,
+                   label.status AS label_status,
                    label.turn_index, label.expected_text, label.current_text,
                    label.note, label.dialogue_text
             FROM marked_label AS label
@@ -1254,8 +1321,8 @@ def create_optimize_task(
                     task_id, label_id, folder_name, item_name, sample_name, dialogue_text,
                     expected_text, note, current_text, origin_status, role,
                     latest_status, latest_reply, latest_reason, latest_seconds, latest_passed,
-                    sort_order
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '等待', '', '', NULL, NULL, ?)
+                    sort_order, patient_name, patient_info
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '等待', '', '', NULL, NULL, ?, ?, ?)
                 """,
                 (
                     task_id,
@@ -1270,6 +1337,8 @@ def create_optimize_task(
                     origin,
                     item["role"],
                     index,
+                    row["patient_name"] or "",
+                    row["patient_info"] or "",
                 ),
             )
     return get_optimize_task(script_name, task_id)
@@ -1368,6 +1437,8 @@ def get_optimize_task(script_name: str, task_id: int) -> dict:
             "expected_text": row["expected_text"],
             "note": row["note"] or "",
             "current_text": row["current_text"] or "",
+            "patient_name": row["patient_name"] if "patient_name" in row.keys() else "",
+            "patient_info": row["patient_info"] if "patient_info" in row.keys() else "",
             "origin_status": (
                 row["origin_status"] if row["origin_status"] in MARK_STATUSES else "未测试"
             ),
@@ -1713,7 +1784,11 @@ def get_marked_label_dialogue(
     with connect() as conn:
         folder = _folder_row(conn, script_name, folder_name)
         item = conn.execute(
-            "SELECT id, turns_json FROM marked_item WHERE folder_id = ? AND name = ?",
+            """
+            SELECT id, turns_json, patient_name, patient_info
+            FROM marked_item
+            WHERE folder_id = ? AND name = ?
+            """,
             (folder["id"], item_name),
         ).fetchone()
         if item is None:
@@ -1736,6 +1811,8 @@ def get_marked_label_dialogue(
         "current_text": label["current_text"] or "",
         "expected_text": label["expected_text"] or "",
         "note": label["note"] or "",
+        "patient_name": item["patient_name"] or "",
+        "patient_info": item["patient_info"] or "",
     }
 
 

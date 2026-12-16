@@ -1,5 +1,5 @@
 <script setup>
-import { computed, onMounted, ref } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { api } from "../api";
 import Marked from "./Marked.vue";
 
@@ -12,10 +12,14 @@ const scripts = ref([]);
 const keyword = ref("");
 const query = ref("");
 const kind = ref("unmarked");
-const items = ref([{ id: 1, text: "" }]);
+const items = ref([{ id: 1, text: "", patient_name: "", patient_info: "" }]);
 const results = ref([]);
 const error = ref("");
 const busy = ref(false);
+const hasName = ref(false);
+const hasPatientInfo = ref(false);
+const nameVar = "{{name}}";
+const infoVar = "{{patient_info}}";
 let nextId = 2;
 
 function tokenText(value) {
@@ -47,14 +51,29 @@ async function importFile(item, event) {
     const text = await file.text();
     const parsed = await api("/api/parse", { method: "POST", body: { text } });
     item.text = parsed.history_text || "";
+    const parsedName = (parsed.patient_name || "").trim();
+    if (hasName.value && parsedName) {
+      item.patient_name = parsedName;
+    }
   } catch (err) {
     error.value = err.message;
   }
 }
 
+async function loadScriptFlags() {
+  if (!props.name) {
+    hasName.value = false;
+    hasPatientInfo.value = false;
+    return;
+  }
+  const script = await api(`/api/scripts/${encodeURIComponent(props.name)}`);
+  hasName.value = Boolean(script.has_name);
+  hasPatientInfo.value = Boolean(script.has_patient_info);
+}
+
 function addItem() {
   if (items.value.length >= 5) return;
-  items.value.push({ id: nextId, text: "" });
+  items.value.push({ id: nextId, text: "", patient_name: "", patient_info: "" });
   nextId += 1;
 }
 
@@ -69,7 +88,13 @@ async function run() {
   try {
     const data = await api(`/api/scripts/${encodeURIComponent(props.name)}/unmarked`, {
       method: "POST",
-      body: { items: items.value.map((item) => item.text) },
+      body: {
+        items: items.value.map((item) => ({
+          text: item.text,
+          patient_name: hasName.value ? (item.patient_name || "").trim() : "",
+          patient_info: hasPatientInfo.value ? (item.patient_info || "").trim() : "",
+        })),
+      },
     });
     results.value = data.results || [];
   } catch (err) {
@@ -93,6 +118,16 @@ function search() {
   query.value = keyword.value.trim();
 }
 
+watch(
+  () => props.name,
+  () => {
+    loadScriptFlags().catch((err) => {
+      error.value = err.message;
+    });
+  },
+  { immediate: true },
+);
+
 onMounted(load);
 </script>
 
@@ -109,7 +144,7 @@ onMounted(load);
       <label><input v-model="kind" type="radio" value="marked" />标记数据</label>
     </div>
     <template v-if="kind === 'unmarked'">
-      <div class="tip-box">贴上已经发生的对话，或导入原来的 txt。一次最多 5 段。右边是回复、是否结束、耗时，都不能改。</div>
+      <div class="tip-box">贴上已经发生的对话，或导入原来的 txt。一次最多 5 段。只有话术里写了 {{ nameVar }} / {{ infoVar }} 时才出现对应输入框；导入时若能认出姓名会自动填上。右边是回复、是否结束、耗时，都不能改。</div>
       <div v-for="(item, index) in items" :key="item.id" class="sample">
         <header>
           <strong>第 {{ index + 1 }} 段</strong>
@@ -121,6 +156,16 @@ onMounted(load);
             <button v-if="items.length > 1" :disabled="busy" @click="removeItem(item.id)">去掉</button>
           </span>
         </header>
+        <div v-if="hasName || hasPatientInfo" class="pair" style="margin-bottom: 8px">
+          <label v-if="hasName">
+            患者姓名（可选）
+            <input v-model="item.patient_name" :placeholder="`对应 ${nameVar}，例如：张三`" />
+          </label>
+          <label v-if="hasPatientInfo">
+            患者信息（可选）
+            <input v-model="item.patient_info" :placeholder="`对应 ${infoVar}，例如：骨科术后第 7 天`" />
+          </label>
+        </div>
         <div class="pair">
           <label>
             对话

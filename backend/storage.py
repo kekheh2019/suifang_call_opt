@@ -200,12 +200,18 @@ def create_script(name: str, system_prompt: str, script_prompt: str) -> dict:
 
 
 def _row_to_script(row: dict) -> dict:
+    from llm import script_variable_flags
+
+    script_prompt = row["script_instruction"]
+    flags = script_variable_flags(script_prompt)
     return {
         "id": row.get("id"),
         "name": row["name"],
         "system_prompt": row["system_instruction"],
-        "script_prompt": row["script_instruction"],
+        "script_prompt": script_prompt,
         "updated_at": row["updated_at"],
+        "has_name": flags["has_name"],
+        "has_patient_info": flags["has_patient_info"],
     }
 
 

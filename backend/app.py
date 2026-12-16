@@ -195,7 +195,14 @@ async def unmarked_test(name: str, body: dict):
     settings = storage.get_settings()
     results = []
     for index, item in enumerate(items, start=1):
-        text = str(item or "").strip()
+        if isinstance(item, dict):
+            text = str(item.get("text") or "").strip()
+            patient_name = str(item.get("patient_name") or "").strip()
+            patient_info = str(item.get("patient_info") or "").strip()
+        else:
+            text = str(item or "").strip()
+            patient_name = ""
+            patient_info = ""
         if not text:
             raise ValueError(f"第 {index} 段是空的")
         try:
@@ -209,7 +216,11 @@ async def unmarked_test(name: str, body: dict):
                 settings,
                 script,
                 script.get("script_prompt", ""),
-                {"history_text": history},
+                {
+                    "history_text": history,
+                    "patient_name": patient_name,
+                    "patient_info": patient_info,
+                },
             )
         except ModelError as exc:
             results.append({
@@ -330,7 +341,16 @@ def add_marked_item(name: str, folder: str, body: dict):
     storage.get_script(name)
     item_name = _clean_label_name(body.get("name", ""), "请填写名称")
     turns, marks = _checked_marks(body.get("turns"), body.get("marks"))
-    created = db.create_marked_item(name, folder, item_name, turns, marks, storage.now_text())
+    created = db.create_marked_item(
+        name,
+        folder,
+        item_name,
+        turns,
+        marks,
+        storage.now_text(),
+        patient_name=str(body.get("patient_name") or ""),
+        patient_info=str(body.get("patient_info") or ""),
+    )
     logger.info("保存标记 script=%s folder=%s item=%s marks=%s", name, folder, item_name, len(marks))
     return created
 
@@ -367,6 +387,8 @@ def change_marked_sample(name: str, folder: str, item: str, label_id: int, body:
         str(body.get("expected_text") or ""),
         str(body.get("note") or ""),
         storage.now_text(),
+        patient_name=body.get("patient_name"),
+        patient_info=body.get("patient_info"),
     )
     logger.info("修改标记样例 script=%s folder=%s item=%s label=%s", name, folder, item, label_id)
     return updated
@@ -581,7 +603,11 @@ async def regenerate_marked_reply(name: str, folder: str, item: str, label_id: i
         settings,
         script,
         script.get("script_prompt") or "",
-        {"history_text": dialogue},
+        {
+            "history_text": dialogue,
+            "patient_name": sample.get("patient_name") or "",
+            "patient_info": sample.get("patient_info") or "",
+        },
     )
     if not reply.get("ok"):
         raise ValueError(reply.get("error") or "模型没有给出可用回复")
@@ -608,6 +634,8 @@ async def trial_chat(body: dict):
     sample = {
         "history_text": turns_to_text(turns),
         "background": body.get("background") or "",
+        "patient_name": str(body.get("patient_name") or "").strip(),
+        "patient_info": str(body.get("patient_info") or "").strip(),
         "expected_finished": False,
     }
     reply = await run_reply(settings, script, script.get("script_prompt", ""), sample)

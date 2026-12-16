@@ -13,9 +13,15 @@ const serial = ref(0);
 const draft = ref("");
 const turns = ref([]);
 const marks = reactive({});
+const patientName = ref("");
+const patientInfo = ref("");
+const hasName = ref(false);
+const hasPatientInfo = ref(false);
 const error = ref("");
 const busy = ref(false);
 const saving = ref(false);
+const nameVar = "{{name}}";
+const infoVar = "{{patient_info}}";
 
 const blocks = computed(() => {
   const list = [];
@@ -110,6 +116,18 @@ function markLabel(index) {
 function applyParsed(parsed) {
   turns.value = (parsed.turns || []).map((turn) => ({ role: turn.role, text: turn.text || "" }));
   resetMarks();
+  const parsedName = (parsed.patient_name || "").trim();
+  if (hasName.value && parsedName) {
+    patientName.value = parsedName;
+  }
+}
+
+async function loadScriptFlags() {
+  const script = await api(`/api/scripts/${encodeURIComponent(props.scriptName)}`);
+  hasName.value = Boolean(script.has_name);
+  hasPatientInfo.value = Boolean(script.has_patient_info);
+  if (!hasName.value) patientName.value = "";
+  if (!hasPatientInfo.value) patientInfo.value = "";
 }
 
 async function formatDraft() {
@@ -196,7 +214,13 @@ async function save() {
       `/api/scripts/${encodeURIComponent(props.scriptName)}/marked-folders/${encodeURIComponent(props.folder)}/items`,
       {
         method: "POST",
-        body: { name: String(serial.value), turns: kept, marks: payloadMarks },
+        body: {
+          name: String(serial.value),
+          turns: kept,
+          marks: payloadMarks,
+          patient_name: hasName.value ? patientName.value.trim() : "",
+          patient_info: hasPatientInfo.value ? patientInfo.value.trim() : "",
+        },
       },
     );
     emit("done");
@@ -210,7 +234,7 @@ async function save() {
 }
 
 onMounted(() => {
-  loadSerial().catch((err) => {
+  Promise.all([loadSerial(), loadScriptFlags()]).catch((err) => {
     error.value = err.message;
   });
 });
@@ -223,7 +247,17 @@ onMounted(() => {
   <h2>新建标记数据</h2>
   <p>文件夹：{{ folder }}</p>
   <p>序号：{{ serial || "…" }}</p>
-  <p class="muted">可以在下面写对话，再点格式化。也可以导入 txt。开头如果是 AI，这一句单独放，后面是患者一句、AI 一句。句子都能改。一个标记点是一条测试样例。点「标记」展开，点「取消标记」就去掉。对话最后停在患者这边时，也可以标，这时现有 AI 回复先空着。</p>
+  <p class="muted">可以在下面写对话，再点格式化。也可以导入 txt。开头如果是 AI，这一句单独放，后面是患者一句、AI 一句。句子都能改。一个标记点是一条测试样例。点「标记」展开，点「取消标记」就去掉。对话最后停在患者这边时，也可以标，这时现有 AI 回复先空着。只有话术指令里写了 {{ nameVar }} / {{ infoVar }} 时，才会出现对应输入框；导入时若能认出姓名会自动填上。</p>
+  <div v-if="hasName || hasPatientInfo" class="pair" style="margin-bottom: 12px">
+    <label v-if="hasName">
+      患者姓名（可选）
+      <input v-model="patientName" :placeholder="`对应 ${nameVar}，例如：张三`" />
+    </label>
+    <label v-if="hasPatientInfo">
+      患者信息（可选）
+      <input v-model="patientInfo" :placeholder="`对应 ${infoVar}，例如：骨科术后第 7 天`" />
+    </label>
+  </div>
   <label>
     对话
     <textarea

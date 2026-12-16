@@ -23,11 +23,21 @@ const error = ref("");
 const busy = ref(false);
 const pending = ref(null);
 const detail = ref(null);
-const detailForm = ref({ current_text: "", expected_text: "", note: "" });
-const detailOrigin = ref({ current_text: "", expected_text: "", note: "" });
+const detailForm = ref({ current_text: "", expected_text: "", note: "", patient_name: "", patient_info: "" });
+const detailOrigin = ref({ current_text: "", expected_text: "", note: "", patient_name: "", patient_info: "" });
 const detailError = ref("");
 const confirmClose = ref(false);
 const regenBusy = ref(false);
+const hasName = ref(false);
+const hasPatientInfo = ref(false);
+const nameVar = "{{name}}";
+const infoVar = "{{patient_info}}";
+
+async function loadScriptFlags() {
+  const script = await api(`/api/scripts/${encodeURIComponent(props.name)}`);
+  hasName.value = Boolean(script.has_name);
+  hasPatientInfo.value = Boolean(script.has_patient_info);
+}
 
 async function loadFolders() {
   error.value = "";
@@ -89,6 +99,8 @@ function detailFields(item) {
     current_text: item.current_text || "",
     expected_text: item.expected_text || "",
     note: item.note || "",
+    patient_name: item.patient_name || "",
+    patient_info: item.patient_info || "",
   };
 }
 
@@ -97,7 +109,9 @@ function detailDirty() {
   const origin = detailOrigin.value;
   return now.current_text !== origin.current_text
     || now.expected_text !== origin.expected_text
-    || now.note !== origin.note;
+    || now.note !== origin.note
+    || now.patient_name !== origin.patient_name
+    || now.patient_info !== origin.patient_info;
 }
 
 function openDetail(item) {
@@ -185,6 +199,8 @@ async function saveDetail(andClose) {
           current_text: detailForm.value.current_text,
           expected_text: detailForm.value.expected_text,
           note: detailForm.value.note,
+          ...(hasName.value ? { patient_name: detailForm.value.patient_name } : {}),
+          ...(hasPatientInfo.value ? { patient_info: detailForm.value.patient_info } : {}),
         },
       },
     );
@@ -192,6 +208,8 @@ async function saveDetail(andClose) {
       current_text: saved.current_text || "",
       expected_text: saved.expected_text || "",
       note: saved.note || "",
+      patient_name: saved.patient_name ?? detailForm.value.patient_name ?? "",
+      patient_info: saved.patient_info ?? detailForm.value.patient_info ?? "",
     };
     detailForm.value = next;
     detailOrigin.value = { ...next };
@@ -275,14 +293,14 @@ watch(
     folder.value = "";
     creating.value = false;
     showTasks.value = false;
-    loadFolders().catch((err) => {
+    Promise.all([loadFolders(), loadScriptFlags()]).catch((err) => {
       error.value = err.message;
     });
   },
 );
 
 onMounted(() => {
-  loadFolders().catch((err) => {
+  Promise.all([loadFolders(), loadScriptFlags()]).catch((err) => {
     error.value = err.message;
   });
 });
@@ -325,6 +343,8 @@ onMounted(() => {
           <tr>
             <th>序号</th>
             <th>名称</th>
+            <th v-if="hasName">患者姓名</th>
+            <th v-if="hasPatientInfo">患者信息</th>
             <th>对话内容</th>
             <th>现有回复</th>
             <th>正确回复</th>
@@ -337,6 +357,8 @@ onMounted(() => {
           <tr v-for="item in samples" :key="item.id">
             <td>{{ item.item_name }}</td>
             <td>{{ item.sample_name }}</td>
+            <td v-if="hasName" class="clip" :title="item.patient_name || ''">{{ item.patient_name || "—" }}</td>
+            <td v-if="hasPatientInfo" class="clip" :title="item.patient_info || ''">{{ item.patient_info || "—" }}</td>
             <td class="clip" :title="item.dialogue">{{ item.dialogue || "—" }}</td>
             <td class="clip" :title="item.current_text">{{ item.current_text || "—" }}</td>
             <td class="clip" :title="item.expected_text">{{ item.expected_text }}</td>
@@ -387,6 +409,16 @@ onMounted(() => {
     <div class="dialog wide">
       <h3>样例 {{ detail.sample_name }}</h3>
       <p class="muted">序号 {{ detail.item_name }} · 当前目录 {{ detail.status || status }} · {{ detail.updated_at }}</p>
+      <div v-if="hasName || hasPatientInfo" class="pair detail-block">
+        <label v-if="hasName">
+          <h4>患者姓名</h4>
+          <input v-model="detailForm.patient_name" :placeholder="`对应 ${nameVar}，可不填`" @input="detailError = ''" />
+        </label>
+        <label v-if="hasPatientInfo">
+          <h4>患者信息</h4>
+          <input v-model="detailForm.patient_info" :placeholder="`对应 ${infoVar}，可不填`" @input="detailError = ''" />
+        </label>
+      </div>
       <div class="detail-block">
         <h4>对话内容</h4>
         <div class="detail-text">{{ detail.dialogue || "—" }}</div>

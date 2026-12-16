@@ -8,14 +8,23 @@ function escapeHtml(text) {
     .replace(/"/g, "&quot;");
 }
 
-function inline(text) {
+/** Markdown 里常写 ./images/xxx.png；页面在网站根路径打开时，要接到 base 目录下。 */
+function resolveAssetUrl(src, base) {
+  const raw = String(src || "").trim().replace(/"/g, "");
+  if (!raw || /^(https?:|data:|\/)/i.test(raw)) return raw;
+  const cleaned = raw.replace(/^\.\//, "");
+  const prefix = String(base || "").replace(/\/$/, "");
+  return prefix ? `${prefix}/${cleaned}` : cleaned;
+}
+
+function inline(text, base = "") {
   let out = escapeHtml(text);
   out = out.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, (_m, alt, src) => {
-    const safeSrc = String(src).replace(/"/g, "");
+    const safeSrc = resolveAssetUrl(src, base);
     return `<img src="${safeSrc}" alt="${escapeHtml(alt)}" loading="lazy" />`;
   });
   out = out.replace(/\[([^\]]+)\]\(([^)]+)\)/g, (_m, label, href) => {
-    const safeHref = String(href).replace(/"/g, "");
+    const safeHref = resolveAssetUrl(href, base);
     return `<a href="${safeHref}" target="_blank" rel="noopener">${label}</a>`;
   });
   out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
@@ -23,7 +32,8 @@ function inline(text) {
   return out;
 }
 
-export function renderMarkdown(source) {
+export function renderMarkdown(source, options = {}) {
+  const base = options.base || "";
   const lines = String(source || "").replace(/\r\n/g, "\n").split("\n");
   const html = [];
   let i = 0;
@@ -54,7 +64,7 @@ export function renderMarkdown(source) {
     if (/^#{1,3}\s+/.test(line)) {
       closeList();
       const level = line.match(/^#+/)[0].length;
-      html.push(`<h${level}>${inline(line.replace(/^#{1,3}\s+/, ""))}</h${level}>`);
+      html.push(`<h${level}>${inline(line.replace(/^#{1,3}\s+/, ""), base)}</h${level}>`);
       i += 1;
       continue;
     }
@@ -66,7 +76,7 @@ export function renderMarkdown(source) {
     }
     if (/^>\s?/.test(line)) {
       closeList();
-      html.push(`<blockquote>${inline(line.replace(/^>\s?/, ""))}</blockquote>`);
+      html.push(`<blockquote>${inline(line.replace(/^>\s?/, ""), base)}</blockquote>`);
       i += 1;
       continue;
     }
@@ -81,7 +91,7 @@ export function renderMarkdown(source) {
         html.push(`<${listTag}>`);
         inList = true;
       }
-      html.push(`<li>${inline(text)}</li>`);
+      html.push(`<li>${inline(text, base)}</li>`);
       i += 1;
       continue;
     }
@@ -91,7 +101,7 @@ export function renderMarkdown(source) {
       continue;
     }
     closeList();
-    html.push(`<p>${inline(line)}</p>`);
+    html.push(`<p>${inline(line, base)}</p>`);
     i += 1;
   }
   closeList();
