@@ -1,0 +1,44 @@
+"""不联网，检查对话解析是否把例子收成 AI / 患者。"""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from dialog import parse_transcript, turns_to_text
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_chat_sample_strips_break_and_roles():
+    raw = (ROOT / "chat_samples" / "交互翻译_1797328885931.txt").read_text(encoding="utf-8")
+    parsed = parse_transcript(raw)
+    assert parsed["meta"]["caller"] == "2001"
+    assert parsed["turns"][0]["role"] == "ai"
+    assert "<break" not in parsed["turns"][0]["text"]
+    assert parsed["turns"][1]["role"] == "patient"
+    assert parsed["turns"][1]["text"] == "嗯。"
+    text = turns_to_text(parsed["turns"][:2])
+    assert text.startswith("AI：喂？您好！")
+    assert "患者：嗯。" in text
+
+
+def test_plain_dialogue():
+    raw = (ROOT / "SF6SID202612151207529wt0Qc.txt").read_text(encoding="utf-8")
+    parsed = parse_transcript(raw)
+    assert parsed["turns"][0]["role"] == "ai"
+    assert parsed["turns"][1]["role"] == "patient"
+    assert len(parsed["turns"]) == 12
+
+
+def test_messages_json():
+    raw = '{"messages":[{"role":"assistant","content":"您好"},{"role":"patient","content":"方便"}]}'
+    parsed = parse_transcript(raw)
+    assert [item["role"] for item in parsed["turns"]] == ["ai", "patient"]
+
+
+if __name__ == "__main__":
+    test_chat_sample_strips_break_and_roles()
+    test_plain_dialogue()
+    test_messages_json()
+    print("parser ok")

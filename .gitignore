@@ -1,0 +1,33 @@
+# 密钥与本地环境
+.env
+.venv/
+venv/
+
+# 本机运行数据（数据库、日志、话术副本）
+data/
+*.log
+
+# 前端依赖与构建产物
+frontend/node_modules/
+frontend/dist/
+node_modules/
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+
+# 编辑器 / 系统杂项
+.cursor/
+.idea/
+.vscode/
+*.swp
+Thumbs.db
+Desktop.ini
+Untitled
+.DS_Store
+
+# 误生成的嵌套目录
+frontend/frontend/
+frontend/docs/
