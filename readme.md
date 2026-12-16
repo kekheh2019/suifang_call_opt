@@ -132,7 +132,7 @@
 8. finished 必须与 text 一致：结束语/挂断语 → true；仍在追问 → false。禁止两者矛盾。
 ```
 
-这段默认文案也保存在项目根目录的 `system_prompt.txt`。新建话术时从这里预填；已有话术的系统指令已按这份改过库。
+这段默认文案写在 `backend/defaults.py` 里。新建话术时从这里预填。
 
 调用模型时分成两条消息，不把话术 prompt 再拼进系统 prompt。
 
@@ -148,7 +148,7 @@ user_payload: dict = {
 
 `instruction` 就是当前要测的话术 prompt。`history_for_prompt` 就是这条测试样例的对话内容：打标那句 AI 前面已经说过的话，不含正在打标的这一句。模型按这两条消息，返回本轮的 `text` 和 `finished`，再和这一处打标比较。
 
-对话内容写成一行一轮：随访一侧写 `AI：`，患者一侧写 `患者：`。原始 `messages` 里的 `assistant` 对应 AI，`patient` 对应患者。例子见 `SF6SID202612151207529wt0Qc.txt`。
+对话内容写成一行一轮：随访一侧写 `AI：`，患者一侧写 `患者：`。原始 `messages` 里的 `assistant` 对应 AI，`patient` 对应患者。更多例子见 `chat_samples/`。
 
 ---
 

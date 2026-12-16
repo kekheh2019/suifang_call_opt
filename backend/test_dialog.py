@@ -24,11 +24,16 @@ def test_chat_sample_strips_break_and_roles():
 
 
 def test_plain_dialogue():
-    raw = (ROOT / "SF6SID202612151207529wt0Qc.txt").read_text(encoding="utf-8")
+    raw = (
+        "AI：您好，我是随访。\n"
+        "患者：方便。\n"
+        "AI：最近恢复怎么样？\n"
+        "患者：还行。\n"
+    )
     parsed = parse_transcript(raw)
     assert parsed["turns"][0]["role"] == "ai"
     assert parsed["turns"][1]["role"] == "patient"
-    assert len(parsed["turns"]) == 12
+    assert len(parsed["turns"]) == 4
 
 
 def test_messages_json():
